@@ -15,7 +15,13 @@ import (
 	"github.com/tamuto/YakuRelay/internal/translate"
 )
 
+var version = "v0.2.0"
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println(version)
+		return
+	}
 	if len(os.Args) < 2 || len(os.Args) > 2 && os.Args[1] != "login" {
 		fmt.Fprintln(os.Stderr, "yakurelay login [--paste] [--port N] [--timeout 秒] | status | logout | translate | hook")
 		os.Exit(1)
@@ -49,14 +55,17 @@ func run(cmd string, a app, in io.Reader, out, diag io.Writer, args ...string) i
 	switch cmd {
 	case "login":
 		return login(a.session, in, out, diag, args)
-	case "hook":
-		timeout = 12 * time.Second
+	case "hook", "translate":
+		timeout = time.Minute
 	case "logout":
 		timeout = 10 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	r := translate.New(a.Token, a.http, strings.TrimSpace(os.Getenv("YAKURELAY_MODEL")))
+	client := *a.http
+	client.Timeout = timeout
+	r := translate.New(a.Token, &client, strings.TrimSpace(os.Getenv("YAKURELAY_MODEL")))
+	r.CacheDir = a.dir
 	var err error
 	switch cmd {
 	case "hook":
@@ -110,10 +119,8 @@ func run(cmd string, a app, in io.Reader, out, diag io.Writer, args ...string) i
 		switch {
 		case ctx.Err() != nil:
 			fmt.Fprintln(diag, "タイムアウトしました")
-		case err == auth.ErrLogin || err == translate.ErrLimited || err == translate.ErrUnavailable:
-			fmt.Fprintln(diag, err)
 		default:
-			fmt.Fprintln(diag, "処理に失敗しました。通信、利用制限、モデル設定、保存先を確認してください。")
+			fmt.Fprintln(diag, translate.Diagnostic(err))
 		}
 		return 1
 	}

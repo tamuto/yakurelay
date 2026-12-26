@@ -41,7 +41,21 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, tr translator, metric
 	translated, err := tr(ctx, input.Message)
 	elapsed = time.Since(start)
 	outcome = "failed"
-	if err != nil || ctx.Err() != nil || strings.TrimSpace(translated) == "" || translated == input.Message {
+	if ctx.Err() == context.DeadlineExceeded || translate.IsTimeout(err) {
+		if !translate.IsTimeout(err) {
+			err = context.DeadlineExceeded
+		}
+		outcome = "timeout"
+	}
+	if err != nil || ctx.Err() != nil {
+		result["systemMessage"] = "YakuRelay: " + translate.Diagnostic(err)
+		return
+	}
+	if strings.TrimSpace(translated) == "" {
+		result["systemMessage"] = "YakuRelay: 訳文が空です"
+		return
+	}
+	if translated == input.Message {
 		return
 	}
 	outcome = "ok"

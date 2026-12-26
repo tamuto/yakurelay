@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if [[ $# != 1 || ! ${1:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
-    echo "Usage: $0 v0.1.0" >&2
+    echo "Usage: $0 v0.2.0" >&2
     exit 1
 fi
 
@@ -47,7 +47,7 @@ for os in linux darwin windows; do
         name="yakurelay_${version}_${os}_${arch}"
         bin=yakurelay
         if [[ $os == windows ]]; then bin=yakurelay.exe; fi
-        CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" \
+        CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X main.version=$tag" \
             -o "$work/$bin" ./cmd/yakurelay
         if [[ $os == windows ]]; then
             (cd "$work" && zip -q "assets/$name.zip" "$bin" LICENSE README.md)

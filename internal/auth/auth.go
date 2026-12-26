@@ -119,6 +119,9 @@ func (a Account) grant(ctx context.Context, c *credentials, v url.Values, nonce 
 	v.Set("client_id", c.Client)
 	v.Set("resource", api)
 	res, err := a.form(ctx, "token", v)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
 	if err != nil {
 		return failed
 	}
@@ -131,7 +134,10 @@ func (a Account) grant(ctx context.Context, c *credentials, v url.Values, nonce 
 		Scope    *string
 		Error    string
 	}
-	if json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&t) != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&t); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return context.DeadlineExceeded
+		}
 		return failed
 	}
 	if res.StatusCode != 200 {

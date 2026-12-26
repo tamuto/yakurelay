@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -43,14 +45,19 @@ func TestSkip(t *testing.T) {
 }
 
 func TestDeadline(t *testing.T) {
+	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 	defer cancel()
 	var out bytes.Buffer
 	Run(ctx, strings.NewReader(stop("Hello")), &out, func(ctx context.Context, _ string) (string, error) {
 		<-ctx.Done()
 		return "late", nil
-	}, "")
-	if out.String() != "{}\n" {
+	}, dir)
+	data, err := os.ReadFile(filepath.Join(dir, "metrics.tsv"))
+	if err != nil || !strings.HasPrefix(string(data), "timeout\t") {
+		t.Fatal("timeout metrics")
+	}
+	if !strings.Contains(out.String(), "タイムアウト") || strings.Contains(out.String(), "late") {
 		t.Fatal("late response")
 	}
 }

@@ -19,18 +19,21 @@ var prompt string
 
 const api = "https://api.openai.com/v1"
 
+var incomplete = errors.New("incomplete response")
+var network = errors.New("network error")
 var failed = errors.New("通信または応答のエラー")
 var ErrLimited = errors.New("利用制限に達しました。ChatGPT の設定で使用状況を確認してください")
 var ErrUnavailable = errors.New("利用できるモデルがありません")
 
 type Client struct {
-	token func(context.Context) (string, error)
-	http  *http.Client
-	Model string
+	token    func(context.Context) (string, error)
+	http     *http.Client
+	Model    string
+	CacheDir string
 }
 
 func New(token func(context.Context) (string, error), client *http.Client, model string) Client {
-	return Client{token, client, model}
+	return Client{token: token, http: client, Model: model}
 }
 
 type Model struct {
@@ -54,19 +57,22 @@ func (r Client) request(ctx context.Context, token, path string, body io.Reader)
 	}
 	res, err := r.http.Do(req)
 	if err != nil {
-		return nil, failed
+		if IsTimeout(err) {
+			return nil, context.DeadlineExceeded
+		}
+		return nil, network
 	}
 	if res.StatusCode == 200 {
 		return res.Body, nil
 	}
 	res.Body.Close()
 	switch res.StatusCode {
-	case 401, 403:
+	case 401:
 		return nil, auth.ErrLogin
 	case 429:
 		return nil, ErrLimited
 	}
-	return nil, failed
+	return nil, httpStatus(res.StatusCode)
 }
 
 func (r Client) Models(ctx context.Context, token string) ([]Model, error) {
@@ -76,7 +82,10 @@ func (r Client) Models(ctx context.Context, token string) ([]Model, error) {
 	}
 	defer body.Close()
 	var result struct{ Models []Model }
-	if json.NewDecoder(body).Decode(&result) != nil {
+	if err := json.NewDecoder(body).Decode(&result); err != nil {
+		if IsTimeout(err) {
+			return nil, context.DeadlineExceeded
+		}
 		return nil, failed
 	}
 	var list []Model
@@ -112,14 +121,15 @@ func (r Client) SelectedModel(list []Model) string {
 func (r Client) Translate(ctx context.Context, input string) (string, error) {
 	token, err := r.token(ctx)
 	if err != nil {
-		return "", err
+		return "", stageError{"認証", err}
 	}
-	if r.Model == "" {
-		list, err := r.Models(ctx, token)
+	automatic := r.Model == ""
+	if automatic {
+		model, err := r.autoModel(ctx, token)
 		if err != nil {
-			return "", err
+			return "", stageError{"モデル一覧の取得", err}
 		}
-		r.Model = r.SelectedModel(list)
+		r.Model = model
 	}
 	payload := map[string]any{
 		"model": r.Model, "store": false, "stream": true,
@@ -135,14 +145,20 @@ func (r Client) Translate(ctx context.Context, input string) (string, error) {
 	}
 	body, err := r.request(ctx, token, "/responses", bytes.NewReader(data))
 	if err != nil {
-		return "", err
+		if automatic && (err == httpStatus(400) || err == httpStatus(403) || err == httpStatus(404)) {
+			r.clearModel()
+		}
+		return "", stageError{"翻訳リクエスト", err}
 	}
 	defer body.Close()
 	result, err := completion(body)
-	if strings.Contains(result, token) {
-		return "", failed
+	if err != nil || strings.Contains(result, token) {
+		if IsTimeout(err) {
+			return "", stageError{"訳文の受信", context.DeadlineExceeded}
+		}
+		return "", stageError{"訳文の受信", incomplete}
 	}
-	return result, err
+	return result, nil
 }
 
 type event struct {
@@ -198,6 +214,9 @@ func completion(body io.Reader) (string, error) {
 			}
 			return out.String(), nil
 		}
+	}
+	if IsTimeout(s.Err()) {
+		return "", context.DeadlineExceeded
 	}
 	return "", failed
 }

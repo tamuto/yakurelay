@@ -18,7 +18,7 @@ func TestRelay(t *testing.T) {
 	translation := strings.Repeat("訳文\n", 4000) + "末尾"
 	data, _ := json.Marshal(translation)
 	calls := 0
-	r := Client{func(context.Context) (string, error) { return "secret", nil }, &http.Client{Transport: testutil.Transport(func(req *http.Request) (*http.Response, error) {
+	r := New(func(context.Context) (string, error) { return "secret", nil }, &http.Client{Transport: testutil.Transport(func(req *http.Request) (*http.Response, error) {
 		if req.Header.Get("Authorization") != "Bearer secret" {
 			t.Fatal("authorization")
 		}
@@ -35,7 +35,7 @@ func TestRelay(t *testing.T) {
 			t.Fatal("request")
 		}
 		return testutil.Response(200, fmt.Sprintf("data: "+`{"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":%s}]}]}}`+"\n\n", data))
-	})}, ""}
+	})}, "")
 	got, err := r.Translate(t.Context(), source)
 	if err != nil || got != translation || calls != 1 {
 		t.Fatal("translation")

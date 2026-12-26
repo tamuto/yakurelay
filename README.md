@@ -28,7 +28,7 @@ yakurelay status
 
 - ブラウザは自動起動しません。`xdg-open` は不要です。`login` は `127.0.0.1:1455/auth/callback` で最大 5 分待ちます。ポートが使用中なら空きポートに切り替えます。例として `yakurelay login --port 18080 --timeout 600` で希望ポートと待ち時間（秒）を指定できます。
 - 認可 URL と待ち受け先は標準エラー出力に表示します。[再認可](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)では保存済みのクライアント ID を使い、表示する URL に ID トークン（`id_token_hint`）を含めません。アカウント選択画面では初回と同じアカウントを選んでください。新たに受け取った ID トークンを検証し、本人識別子が異なる場合は保存済みの認証情報を上書きしません。
-- `status` は必要に応じてトークンを更新し、[モデル一覧](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)から選択モデルと各行に slug、表示名を出します。`YAKURELAY_MODEL` が未指定の場合は翻訳のたびに一覧を取得し、`visibility=list` の中から [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)（`gpt-6-luna`）を優先します。Luna がなければ表示対象の先頭を使います。Luna の場合のみ、翻訳の待ち時間を抑えるため `reasoning.effort` に `none` を指定します。
+- `status` は必要に応じてトークンを更新し、[モデル一覧](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)から選択モデルと各行に slug、表示名を出します。`YAKURELAY_MODEL` が未指定の場合は初回に一覧を取得し、`visibility=list` の中から [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)（`gpt-6-luna`）を優先します。Luna がなければ表示対象の先頭を使います。自動選択したモデル名はトークンの更新後も取得から最大 7 日間再利用します。翻訳 API が HTTP 400・403・404 を返した場合は次回の翻訳で一覧を再取得します。保存先は `~/.config/yakurelay/model.json` です。`status` は常に最新の一覧を取得します。Luna の場合のみ、翻訳の待ち時間を抑えるため `reasoning.effort` に `none` を指定します。
 - 固定するには次の値を一覧の slug に置き換えます。指定時は翻訳前の一覧取得を省きます。同じシェルから Claude Code を起動してください。
 
 ```sh
@@ -82,7 +82,7 @@ TEXT
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "yakurelay hook", "timeout": 15 }
+          { "type": "command", "command": "yakurelay hook", "timeout": 65 }
         ]
       }
     ]
@@ -101,7 +101,8 @@ Claude Code を起動し直し、`/hooks` で登録を確認します。日本�
 Claude Code 2.1.354 の対話モードを疑似端末で動かし、模擬の英語応答に続いて固定の日本語を表示するテストを行いました。短文は英語の下に `Stop says:` と表示されました。長文では見出し、箇条書き、コードフェンスの記号が残り、十分な高さの端末で末尾まで確認できました。11,258 文字では保存先とプレビューが表示され、保存ファイルに末尾まで入っていました。実アカウントでの訳文や端末ごとのスクロール挙動は未確認です。
 
 - 画面に収まらない場合はスクロールし、上限超過時は表示されたパスを `less "保存先のパス"` で開きます。上限内でも読みにくい場合は英語の原文をコピーして `yakurelay translate | less` に入力し Ctrl+D で確定できます。これは別途翻訳を行うため利用枠を消費し、訳文が変わる場合があります。
-- Hook の内部期限は 12 秒です。未ログイン、再認証、通信障害、利用制限、期限超過、空の結果などは `{}` を返して正常終了し、原文は再表示しません。再試行やブラウザ起動はありません。`status` と `translate` で切り分けてください。
+- `hook` と `translate` の内部期限は認証とモデル選択を含めて 60 秒です。既存の Claude Code 設定でも `yakurelay hook` の `timeout` を 15 から 65 に変更してください。翻訳 API への HTTP 通信はリクエストごとに最大 60 秒ですが、全体の残り時間を超えることはできません。認証の HTTP 通信は最大 30 秒です。
+- 翻訳に失敗すると Hook は `systemMessage` に処理段階やエラーの種類を返して正常終了します。原文や API のエラー本文は表示しません。Claude Code が先にプロセスを終了するとメッセージは返せません。再試行やブラウザ起動はありません。`status` と `translate` で切り分けてください。
 
 ### 呼び出し回数と時間
 
@@ -118,7 +119,7 @@ wc -l < ~/.config/yakurelay/metrics.tsv
 tail ~/.config/yakurelay/metrics.tsv
 ```
 
-1 回につき結果（`ok`、`skip`、`failed`）と経過ミリ秒だけを追記します。累計行数の前後差が今回の呼び出し回数です。時間には認証情報の取得と必要なモデル一覧の取得が含まれ、Claude の生成時間や描画時間は含まれません。本文、トークン、パス、セッション ID は記録しません。
+1 回につき結果（`ok`、`skip`、`timeout`（内部期限超過または通信タイムアウト）、`failed`）と経過ミリ秒だけを追記します。累計行数の前後差が今回の呼び出し回数です。時間には認証情報の取得と必要なモデル一覧の取得が含まれ、Claude の生成時間や描画時間は含まれません。本文、トークン、パス、セッション ID は記録しません。
 
 ## 開発
 
@@ -140,18 +141,18 @@ go build -o yakurelay ./cmd/yakurelay
 Linux または macOS で Bash、Go、tar、zip、sha256sum（または shasum）を用意します。リポジトリのルートで次のように実行します。
 
 ```sh
-./scripts/release.sh v0.1.0
+./scripts/release.sh v0.2.0
 ```
 
-スクリプトは現在の作業ツリーで `go test ./...` と `go vet ./...` を実行し、CGO を無効にしてビルドします。バージョンは出力先とファイル名に使います。タグの作成、プッシュ、アップロードは行いません。未コミットの変更もビルドに含まれるため、公開時は配布したいコミットに作業ツリーを合わせてください。
+スクリプトは現在の作業ツリーで `go test ./...` と `go vet ./...` を実行し、CGO を無効にしてビルドします。バージョンは出力先、ファイル名、`yakurelay --version` の表示に使います。タグの作成、プッシュ、アップロードは行いません。未コミットの変更もビルドに含まれるため、公開時は配布したいコミットに作業ツリーを合わせてください。
 
-出力先は `dist/v0.1.0/` です。以下の 7 ファイルを作成し、SHA-256 を検証します。同じバージョンで再実行すると同名ファイルを置き換えます。
+出力先は `dist/v0.2.0/` です。以下の 7 ファイルを作成し、SHA-256 を検証します。同じバージョンで再実行すると同名ファイルを置き換えます。
 
 | 対象 | ファイル |
 |---|---|
-| Linux | `yakurelay_0.1.0_linux_amd64.tar.gz`、`yakurelay_0.1.0_linux_arm64.tar.gz` |
-| macOS | `yakurelay_0.1.0_darwin_amd64.tar.gz`、`yakurelay_0.1.0_darwin_arm64.tar.gz` |
-| Windows | `yakurelay_0.1.0_windows_amd64.zip`、`yakurelay_0.1.0_windows_arm64.zip` |
+| Linux | `yakurelay_0.2.0_linux_amd64.tar.gz`、`yakurelay_0.2.0_linux_arm64.tar.gz` |
+| macOS | `yakurelay_0.2.0_darwin_amd64.tar.gz`、`yakurelay_0.2.0_darwin_arm64.tar.gz` |
+| Windows | `yakurelay_0.2.0_windows_amd64.zip`、`yakurelay_0.2.0_windows_arm64.zip` |
 | チェックサム | `checksums.txt` |
 
 1. [GitHub のリリース作成画面](https://github.com/tamuto/YakuRelay/releases/new) を開きます。
@@ -167,7 +168,7 @@ Linux または macOS で Bash、Go、tar、zip、sha256sum（または shasum�
 | `yakurelay status` | ログイン状態、選択モデル、モデル一覧を表示 |
 | `yakurelay logout` | 更新トークンの失効と保存トークンの削除 |
 | `yakurelay translate` | 標準入力の英文を翻訳し、訳文だけを標準出力に返す |
-| `yakurelay hook` | Stop の JSON を受け取り、訳文を含む JSON または `{}` を返す |
+| `yakurelay hook` | Stop の JSON を受け取り、訳文またはエラーを含む JSON または `{}` を返す |
 
 認証情報、更新時の排他制御に使う `auth.lock`、任意の計測ファイル `metrics.tsv` はすべて `~/.config/yakurelay/` 以下に置きます。旧試作版を使用していた場合は、終了中に旧ディレクトリ `~/.yakurelay` を新しい場所に移してください。新しい保存先に既存のデータがある場合は上書きしないでください。自動移行は行いません。
 
@@ -193,5 +194,5 @@ Go 1.27.5 の Linux 環境で `go test ./...`、`go vet ./...`、`go test -race 
 ```text
 ok	1820
 skip	0
-failed	12000
+timeout	60000
 ```

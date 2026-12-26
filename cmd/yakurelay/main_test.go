@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tamuto/YakuRelay/internal/auth"
 	"github.com/tamuto/YakuRelay/internal/testutil"
@@ -31,7 +32,7 @@ func (s *fakeSession) Token(context.Context) (string, error) {
 }
 func (s *fakeSession) Login(context.Context, auth.LoginOptions) error { s.loggedIn = true; return nil }
 func (s *fakeSession) Logout(context.Context) error                   { s.loggedIn = false; return nil }
-func TestSilentFailure(t *testing.T) {
+func TestSafeFailure(t *testing.T) {
 	t.Setenv("YAKURELAY_MODEL", "chosen")
 	t.Setenv("YAKURELAY_METRICS", "1")
 	session := &fakeSession{}
@@ -59,7 +60,8 @@ func TestSilentFailure(t *testing.T) {
 			return testutil.Response(code, "secret")
 		})
 		var out, diag bytes.Buffer
-		if run("hook", a, strings.NewReader(stop("Hello")), &out, &diag) != 0 || out.String() != "{}\n" || diag.Len() != 0 {
+		want := map[int]string{0: "login", 429: "利用制限", 401: "login", 500: "HTTP 500", 200: "完全な訳文", -1: "接続", -2: "タイムアウト", -3: "完全な訳文"}
+		if run("hook", a, strings.NewReader(stop("Hello")), &out, &diag) != 0 || !strings.Contains(out.String(), want[code]) || diag.Len() != 0 {
 			t.Fatal(code)
 		}
 		run("translate", a, strings.NewReader("Hello"), &out, &diag)
@@ -68,7 +70,7 @@ func TestSilentFailure(t *testing.T) {
 		}
 	}
 	b, err := os.ReadFile(filepath.Join(a.dir, "metrics.tsv"))
-	if err != nil || strings.Count(string(b), "failed\t") != 8 || strings.Contains(string(b), "secret") || strings.Contains(string(b), "Hello") {
+	if err != nil || strings.Count(string(b), "failed\t") != 7 || strings.Count(string(b), "timeout\t") != 1 || strings.Contains(string(b), "secret") || strings.Contains(string(b), "Hello") {
 		t.Fatal("metrics")
 	}
 }
@@ -138,5 +140,35 @@ func TestStatusPrefersLuna(t *testing.T) {
 	var out, diag bytes.Buffer
 	if run("status", a, nil, &out, &diag) != 0 || !strings.Contains(out.String(), `選択モデル "gpt-6-luna"`) {
 		t.Fatal(out.String(), diag.String())
+	}
+}
+
+func TestTranslationBudgetAndModelReuse(t *testing.T) {
+	t.Setenv("YAKURELAY_MODEL", "")
+	catalogs := 0
+	a := app{&fakeSession{true}, t.TempDir(), &http.Client{Timeout: 30 * time.Second}}
+	a.http.Transport = testutil.Transport(func(req *http.Request) (*http.Response, error) {
+		deadline, ok := req.Context().Deadline()
+		if !ok || time.Until(deadline) < 55*time.Second {
+			t.Fatal("short translation deadline")
+		}
+		if req.URL.Path == "/v1/models" {
+			catalogs++
+			return testutil.Response(200, `{"models":[{"slug":"first","visibility":"list"}]}`)
+		}
+		return testutil.Response(200, "data: "+`{"type":"response.output_text.delta","delta":"訳文"}`+"\ndata: "+`{"type":"response.completed"}`)
+	})
+	for _, cmd := range []string{"hook", "translate"} {
+		input := "Hello"
+		if cmd == "hook" {
+			input = stop(input)
+		}
+		var out bytes.Buffer
+		if run(cmd, a, strings.NewReader(input), &out, io.Discard) != 0 || !strings.Contains(out.String(), "訳文") {
+			t.Fatal(cmd)
+		}
+	}
+	if catalogs != 1 {
+		t.Fatalf("catalog requests: %d", catalogs)
 	}
 }
