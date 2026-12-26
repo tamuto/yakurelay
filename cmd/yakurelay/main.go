@@ -16,8 +16,8 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "yakurelay login | status | logout | translate | hook")
+	if len(os.Args) < 2 || len(os.Args) > 2 && os.Args[1] != "login" {
+		fmt.Fprintln(os.Stderr, "yakurelay login [--paste] [--port N] [--timeout 秒] | status | logout | translate | hook")
 		os.Exit(1)
 	}
 	home, err := os.UserHomeDir()
@@ -27,14 +27,14 @@ func main() {
 	}
 	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	a := app{auth.New(dir, client), dir, client}
-	if run(os.Args[1], a, os.Stdin, os.Stdout, os.Stderr) != 0 {
+	if run(os.Args[1], a, os.Stdin, os.Stdout, os.Stderr, os.Args[2:]...) != 0 {
 		os.Exit(1)
 	}
 }
 
 type session interface {
 	Token(context.Context) (string, error)
-	Login(context.Context) error
+	Login(context.Context, auth.LoginOptions) error
 	Logout(context.Context) error
 }
 
@@ -44,11 +44,11 @@ type app struct {
 	http *http.Client
 }
 
-func run(cmd string, a app, in io.Reader, out, diag io.Writer) int {
+func run(cmd string, a app, in io.Reader, out, diag io.Writer, args ...string) int {
 	timeout := 30 * time.Second
 	switch cmd {
 	case "login":
-		timeout = 5 * time.Minute
+		return login(a.session, in, out, diag, args)
 	case "hook":
 		timeout = 12 * time.Second
 	case "logout":
@@ -66,12 +66,6 @@ func run(cmd string, a app, in io.Reader, out, diag io.Writer) int {
 		}
 		hook.Run(ctx, in, out, r.Translate, metrics)
 		return 0
-	case "login":
-		fmt.Fprintln(diag, "Sign in with ChatGPT をブラウザで開きます。翻訳には ChatGPT プランを使用します。")
-		err = a.Login(ctx)
-		if err == nil {
-			fmt.Fprintln(out, "ログインしました。yakurelay status でモデルを確認できます。")
-		}
 	case "logout":
 		err = a.Logout(ctx)
 		if err == nil {
@@ -111,7 +105,7 @@ func run(cmd string, a app, in io.Reader, out, diag io.Writer) int {
 			}
 		}
 	default:
-		fmt.Fprintln(diag, "yakurelay login | status | logout | translate | hook")
+		fmt.Fprintln(diag, "yakurelay login [--paste] [--port N] [--timeout 秒] | status | logout | translate | hook")
 		return 1
 	}
 	if err != nil {

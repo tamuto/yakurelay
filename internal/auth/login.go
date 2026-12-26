@@ -8,8 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os/exec"
-	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,28 +32,44 @@ func authorize(c credentials, redirect, state, nonce, verifier string) string {
 	if c.Client == "" {
 		q.Set("client_id", dynamic)
 		q.Set("agent_name_hint", "YakuRelay")
-	} else if c.ID != "" {
-		q.Set("id_token_hint", c.ID)
 	}
+	// The URL is displayed in the terminal. Never include id_token_hint here.
 	return issuer + "/api/accounts/authorize?" + q.Encode()
 }
 
-func browser(target string) error {
-	cmd := exec.Command("xdg-open", target)
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", target)
-	case "windows":
-		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", target)
-	}
-	if err := cmd.Start(); err != nil {
-		return failed
-	}
-	go cmd.Wait()
-	return nil
+type LoginOptions struct {
+	Port  int
+	Show  func(target, callback string) error
+	Paste func(retry bool) (string, error)
 }
 
-func (a Account) login(ctx context.Context, open func(string) error) error {
+func listen(port int) (net.Listener, error) {
+	if port < 0 || port > 65535 {
+		return nil, failed
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil && port != 0 {
+		return net.Listen("tcp4", "127.0.0.1:0")
+	}
+	return ln, err
+}
+
+func callbackValues(raw, callback, state string) (url.Values, bool) {
+	base, query, ok := strings.Cut(strings.TrimSpace(raw), "?")
+	if !ok || base != callback || strings.Contains(query, "#") {
+		return nil, false
+	}
+	q, err := url.ParseQuery(query)
+	if err != nil || len(q["state"]) != 1 || q.Get("state") != state {
+		return nil, false
+	}
+	if !q.Has("error") && (len(q["code"]) != 1 || q.Get("code") == "") {
+		return nil, false
+	}
+	return q, true
+}
+
+func (a Account) Login(ctx context.Context, opts LoginOptions) error {
 	var before credentials
 	err := a.update(ctx, func(c *credentials) error {
 		if c.Host == "" {
@@ -65,7 +81,7 @@ func (a Account) login(ctx context.Context, open func(string) error) error {
 	if err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	ln, err := listen(opts.Port)
 	if err != nil {
 		return failed
 	}
@@ -74,8 +90,6 @@ func (a Account) login(ctx context.Context, open func(string) error) error {
 	callback := base + "/auth/callback"
 	state, nonce, verifier := rand.Text(), rand.Text(), oauth2.GenerateVerifier()
 	result := make(chan url.Values, 1)
-	start := "/" + rand.Text()
-	// Keep the ID token hint out of the browser launch command.
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -83,13 +97,8 @@ func (a Account) login(ctx context.Context, open func(string) error) error {
 			w.WriteHeader(400)
 			return
 		}
-		if r.URL.Path == start {
-			w.Header().Set("Location", authorize(before, callback, state, nonce, verifier))
-			w.WriteHeader(302)
-			return
-		}
-		q := r.URL.Query()
-		if r.URL.Path != "/auth/callback" || len(q["state"]) != 1 || q.Get("state") != state {
+		q, ok := callbackValues(base+r.URL.RequestURI(), callback, state)
+		if !ok {
 			w.WriteHeader(400)
 			return
 		}
@@ -102,8 +111,29 @@ func (a Account) login(ctx context.Context, open func(string) error) error {
 	srv := http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
 	defer srv.Close()
 	go srv.Serve(ln)
-	if open(base+start) != nil {
+	if opts.Show(authorize(before, callback, state, nonce, verifier), callback) != nil {
 		return failed
+	}
+	if opts.Paste != nil {
+		go func() {
+			for retry := false; ctx.Err() == nil; retry = true {
+				raw, err := opts.Paste(retry)
+				if err != nil {
+					select {
+					case result <- nil:
+					case <-ctx.Done():
+					}
+					return
+				}
+				if q, ok := callbackValues(raw, callback, state); ok {
+					select {
+					case result <- q:
+					case <-ctx.Done():
+					}
+					return
+				}
+			}
+		}()
 	}
 	select {
 	case <-ctx.Done():
@@ -139,5 +169,3 @@ func (a Account) login(ctx context.Context, open func(string) error) error {
 		})
 	}
 }
-
-func (a Account) Login(ctx context.Context) error { return a.login(ctx, browser) }

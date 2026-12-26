@@ -29,8 +29,8 @@ func (s *fakeSession) Token(context.Context) (string, error) {
 	}
 	return "access", nil
 }
-func (s *fakeSession) Login(context.Context) error  { s.loggedIn = true; return nil }
-func (s *fakeSession) Logout(context.Context) error { s.loggedIn = false; return nil }
+func (s *fakeSession) Login(context.Context, auth.LoginOptions) error { s.loggedIn = true; return nil }
+func (s *fakeSession) Logout(context.Context) error                   { s.loggedIn = false; return nil }
 func TestSilentFailure(t *testing.T) {
 	t.Setenv("YAKURELAY_MODEL", "chosen")
 	t.Setenv("YAKURELAY_METRICS", "1")
@@ -116,5 +116,15 @@ func TestHookTranslation(t *testing.T) {
 	var out, diag bytes.Buffer
 	if run("hook", a, strings.NewReader(stop("Hello")), &out, &diag) != 0 || calls != 1 || out.String() != `{"systemMessage":"こんにちは"}`+"\n" || diag.Len() != 0 {
 		t.Fatal("hook translation failed")
+	}
+}
+
+func TestLoginArguments(t *testing.T) {
+	for _, args := range [][]string{{"--paste"}, {"--port", "65536"}, {"--timeout", "0"}, {"--paste", "secret"}} {
+		var out, diag bytes.Buffer
+		a := app{session: &fakeSession{}}
+		if run("login", a, strings.NewReader("secret"), &out, &diag, args...) == 0 || out.Len() != 0 || strings.Contains(diag.String(), "secret") {
+			t.Fatal("unexpected login or leaked argument")
+		}
 	}
 }

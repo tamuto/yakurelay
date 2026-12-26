@@ -15,7 +15,7 @@ install -m 755 yakurelay "$HOME/.local/bin/yakurelay"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Windows では `go build -o yakurelay.exe ./cmd/yakurelay` を実行し、PATH の通ったディレクトリに配置します。実行時は OS 用のバイナリ 1 本で動きます。翻訳指示は [prompt.txt](internal/translate/prompt.txt) を編集して再ビルドすると変更できます。Codex CLI、API キー、llmcs は不要です。
+Windows では `go build -o yakurelay.exe ./cmd/yakurelay` を実行し、PATH の通ったディレクトリに配置します。実行時は OS 用のバイナリ 1 本で動きます。翻訳指示は [prompt.txt](internal/translate/prompt.txt) を編集して再ビルドすると変更できます。Codex CLI や API キーは不要です。
 
 ## ログインとモデルの選択
 
@@ -24,9 +24,10 @@ yakurelay login
 yakurelay status
 ```
 
-ブラウザで Sign in with ChatGPT を完了し、YakuRelay に ChatGPT プランの利用を許可してください。プレビュー機能のためアカウントやワークスペースによっては利用できません。翻訳はプランの利用枠を消費します。[ChatGPT の設定](https://chatgpt.com/#settings) で使用状況とアプリの権限を確認できます。
+端末に表示された認可 URL をブラウザで開き、Sign in with ChatGPT を完了し、YakuRelay に ChatGPT プランの利用を許可してください。プレビュー機能のためアカウントやワークスペースによっては利用できません。翻訳はプランの利用枠を消費します。[ChatGPT の設定](https://chatgpt.com/#settings) で使用状況とアプリの権限を確認できます。
 
-- `login` のときだけシステムのブラウザを開き、同じ端末の `127.0.0.1` の空きポートで最大 5 分間コールバックを待ちます。Linux では `xdg-open` が必要です。
+- ブラウザは自動起動しません。`xdg-open` は不要です。`login` は `127.0.0.1:1455/auth/callback` で最大 5 分待ちます。ポートが使用中なら空きポートに切り替えます。例として `yakurelay login --port 18080 --timeout 600` で希望ポートと待ち時間（秒）を指定できます。
+- 認可 URL と待ち受け先は標準エラー出力に表示します。[再認可](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)では保存済みのクライアント ID を使い、表示する URL に ID トークン（`id_token_hint`）を含めません。アカウント選択画面では初回と同じアカウントを選んでください。新たに受け取った ID トークンを検証し、本人識別子が異なる場合は保存済みの認証情報を上書きしません。
 - `status` は必要に応じてトークンを更新し、[モデル一覧](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)から選択モデルと各行に slug、表示名を出します。既定は `visibility=list` の先頭です。未指定時は翻訳のたびに一覧を取得するため、選択が変わる場合があります。
 - 固定するには次の値を一覧の slug に置き換えます。指定時は翻訳前の一覧取得を省きます。同じシェルから Claude Code を起動してください。
 
@@ -36,6 +37,20 @@ yakurelay status
 # 自動選択に戻す場合
 unset YAKURELAY_MODEL
 ```
+
+### SSH や Dev Container でコールバックが届かない場合
+
+```sh
+yakurelay login --paste
+```
+
+1. 表示された OpenAI の認可 URL を手元のブラウザで開きます。
+2. 認可後にブラウザが `http://127.0.0.1:ポート/auth/callback?...` に接続できない場合、そのアドレスバーの URL 全体をコピーします。
+3. YakuRelay の非表示の入力欄に貼り付けて Enter を押します。別の試行の URL や形式が異なる URL は再入力できます。通常のコールバックが届けば貼り付けは不要です。
+
+**認可後の URL には認可コードが含まれます。** コマンド引数、シェル履歴、ログ、チャットに残さないでください。貼り付けには対話端末が必要です。
+
+### 認証情報の管理
 
 [OSS 向け OAuth](https://developers.openai.com/siwc/token-sharing-open-source) で専用のホスト ID と登録を使用します。PKCE、state、ID トークンの署名・発行元・宛先・期限・nonce・本人の一致、プランの権限を検証します。保存先は`~/.config/yakurelay/auth.json` です。Unix ではディレクトリ 0700、ファイル 0600、Windows ではユーザー単位の DPAPI で保護します。残り 1 分未満で更新し、ロック中に最新データを読み直して一時ファイルから置換します。共有ストレージに置いたり、別端末にコピーしたりしないでください。
 
@@ -119,7 +134,7 @@ go test -race ./...
 go build -o yakurelay ./cmd/yakurelay
 ```
 
-テストは一時ディレクトリ、ループバック、模擬 HTTP 応答を使い、実アカウントや外部 API を必要としません。認証と推論の設計は [tamuto/llmcs](https://github.com/tamuto/llmcs) の chatgpt-plan と chatgpt-plan-ts（MIT、Copyright (c) 2026 tamuto）を参考に Go で実装しました。
+テストは一時ディレクトリ、ループバック、模擬 HTTP 応答を使い、実アカウントや外部 API を必要としません。
 
 ### 初版の実装と検証記録
 
@@ -133,18 +148,7 @@ go build -o yakurelay ./cmd/yakurelay
 
 認証情報、更新時の排他制御に使う `auth.lock`、任意の計測ファイル `metrics.tsv` はすべて `~/.config/yakurelay/` 以下に置きます。旧試作版を使用していた場合は、終了中に旧ディレクトリ `~/.yakurelay` を新しい場所に移してください。新しい保存先に既存のデータがある場合は上書きしないでください。自動移行は行いません。
 
-#### llmcs で参照したファイル
-
-| パス | 参考にした内容 |
-|---|---|
-| `chatgpt-plan/src/chatgpt_plan/oauth.py` | OAuth、PKCE、トークン交換、ID トークン検証 |
-| `chatgpt-plan/src/chatgpt_plan/account.py` | ログイン、再認証、更新、ログアウト |
-| `chatgpt-plan/src/chatgpt_plan/store.py` | 保存形式、ロック、ファイル置換 |
-| `chatgpt-plan/src/chatgpt_plan/responses.py` | Responses API のリクエストとストリーム処理 |
-| `chatgpt-plan-ts/src/responses.ts` | Python 版にはないモデル一覧の取得と絞り込み |
-| `chatgpt-plan/tests/test_login.py`、`test_store.py`、`test_token.py`、`test_responses.py` | 認証、保存、同時更新、通信のテスト設計 |
-
-llmcs や Codex のクライアント ID と認証情報は流用しません。モデル名を固定せず、公式のモデル一覧を使います。翻訳は最終回答だけを配列形式で送り、応答の完了後に一括表示します。常駐プロセスや Web UI はありません。
+YakuRelay 専用のクライアント ID と認証情報を使用します。モデル名を固定せず、公式のモデル一覧を使います。翻訳は最終回答だけを配列形式で送り、応答の完了後に一括表示します。常駐プロセスや Web UI はありません。
 
 #### 初版で確認した範囲
 
