@@ -28,7 +28,7 @@ yakurelay status
 
 - ブラウザは自動起動しません。`xdg-open` は不要です。`login` は `127.0.0.1:1455/auth/callback` で最大 5 分待ちます。ポートが使用中なら空きポートに切り替えます。例として `yakurelay login --port 18080 --timeout 600` で希望ポートと待ち時間（秒）を指定できます。
 - 認可 URL と待ち受け先は標準エラー出力に表示します。[再認可](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)では保存済みのクライアント ID を使い、表示する URL に ID トークン（`id_token_hint`）を含めません。アカウント選択画面では初回と同じアカウントを選んでください。新たに受け取った ID トークンを検証し、本人識別子が異なる場合は保存済みの認証情報を上書きしません。
-- `status` は必要に応じてトークンを更新し、[モデル一覧](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)から選択モデルと各行に slug、表示名を出します。既定は `visibility=list` の先頭です。未指定時は翻訳のたびに一覧を取得するため、選択が変わる場合があります。
+- `status` は必要に応じてトークンを更新し、[モデル一覧](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)から選択モデルと各行に slug、表示名を出します。`YAKURELAY_MODEL` が未指定の場合は翻訳のたびに一覧を取得し、`visibility=list` の中から [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)（`gpt-6-luna`）を優先します。Luna がなければ表示対象の先頭を使います。Luna の場合のみ、翻訳の待ち時間を抑えるため `reasoning.effort` に `none` を指定します。
 - 固定するには次の値を一覧の slug に置き換えます。指定時は翻訳前の一覧取得を省きます。同じシェルから Claude Code を起動してください。
 
 ```sh
@@ -147,7 +147,7 @@ go build -o yakurelay ./cmd/yakurelay
 
 認証情報、更新時の排他制御に使う `auth.lock`、任意の計測ファイル `metrics.tsv` はすべて `~/.config/yakurelay/` 以下に置きます。旧試作版を使用していた場合は、終了中に旧ディレクトリ `~/.yakurelay` を新しい場所に移してください。新しい保存先に既存のデータがある場合は上書きしないでください。自動移行は行いません。
 
-YakuRelay 専用のクライアント ID と認証情報を使用します。モデル名を固定せず、公式のモデル一覧を使います。翻訳は最終回答だけを配列形式で送り、応答の完了後に一括表示します。常駐プロセスや Web UI はありません。
+YakuRelay 専用のクライアント ID と認証情報を使用します。自動選択では公式のモデル一覧を使います。翻訳は最終回答だけを配列形式で送り、応答の完了後に一括表示します。常駐プロセスや Web UI はありません。
 
 #### 初版で確認した範囲
 

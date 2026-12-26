@@ -79,14 +79,12 @@ func run(cmd string, a app, in io.Reader, out, diag io.Writer, args ...string) i
 			list, err = r.Models(ctx, token)
 			if err == nil {
 				fmt.Fprintln(out, "ログイン済み（ChatGPT プランを使用）")
-				if r.Model == "" {
-					r.Model = list[0].Slug
-				}
-				fmt.Fprintf(out, "選択モデル %q\n", r.Model)
+				selected := r.SelectedModel(list)
+				fmt.Fprintf(out, "選択モデル %q\n", selected)
 				found := false
 				for _, m := range list {
 					fmt.Fprintf(out, "%q  %q\n", m.Slug, m.Name)
-					found = found || m.Slug == r.Model
+					found = found || m.Slug == selected
 				}
 				if !found {
 					fmt.Fprintln(diag, "YAKURELAY_MODEL が一覧にありません")

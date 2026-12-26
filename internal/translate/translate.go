@@ -91,6 +91,24 @@ func (r Client) Models(ctx context.Context, token string) ([]Model, error) {
 	return list, nil
 }
 
+const luna = "gpt-6-luna"
+
+// SelectedModel uses the filtered catalog without changing its display order.
+func (r Client) SelectedModel(list []Model) string {
+	if r.Model != "" {
+		return r.Model
+	}
+	for _, m := range list {
+		if m.Slug == luna {
+			return luna
+		}
+	}
+	if len(list) == 0 {
+		return ""
+	}
+	return list[0].Slug
+}
+
 func (r Client) Translate(ctx context.Context, input string) (string, error) {
 	token, err := r.token(ctx)
 	if err != nil {
@@ -101,9 +119,17 @@ func (r Client) Translate(ctx context.Context, input string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		r.Model = list[0].Slug
+		r.Model = r.SelectedModel(list)
 	}
-	data, err := json.Marshal(map[string]any{"model": r.Model, "store": false, "stream": true, "instructions": prompt, "input": []map[string]string{{"role": "user", "content": input}}})
+	payload := map[string]any{
+		"model": r.Model, "store": false, "stream": true,
+		"instructions": prompt,
+		"input":        []map[string]string{{"role": "user", "content": input}},
+	}
+	if r.Model == luna {
+		payload["reasoning"] = map[string]string{"effort": "none"}
+	}
+	data, err := json.Marshal(payload)
 	if err != nil {
 		return "", failed
 	}

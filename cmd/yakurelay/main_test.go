@@ -128,3 +128,15 @@ func TestLoginArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusPrefersLuna(t *testing.T) {
+	t.Setenv("YAKURELAY_MODEL", "")
+	client := &http.Client{Transport: testutil.Transport(func(*http.Request) (*http.Response, error) {
+		return testutil.Response(200, `{"models":[{"slug":"first","visibility":"list"},{"slug":"gpt-6-luna","visibility":"list"}]}`)
+	})}
+	a := app{&fakeSession{loggedIn: true}, t.TempDir(), client}
+	var out, diag bytes.Buffer
+	if run("status", a, nil, &out, &diag) != 0 || !strings.Contains(out.String(), `選択モデル "gpt-6-luna"`) {
+		t.Fatal(out.String(), diag.String())
+	}
+}

@@ -48,3 +48,42 @@ func TestSkip(t *testing.T) {
 		}
 	}
 }
+
+func TestModelPriority(t *testing.T) {
+	for _, tc := range []struct{ name, override, visibility, want string }{
+		{"prefer Luna", "", "list", "gpt-6-luna"},
+		{"hidden Luna", "", "hidden", "first"},
+		{"explicit override", "other", "list", "other"},
+		{"explicit Luna", "gpt-6-luna", "list", "gpt-6-luna"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: testutil.Transport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/v1/models" {
+					if tc.override != "" {
+						t.Fatal("unexpected catalog request")
+					}
+					return testutil.Response(200, `{"models":[{"slug":"first","visibility":"list"},{"slug":"gpt-6-luna","visibility":"`+tc.visibility+`"}]}`)
+				}
+				var body struct {
+					Model     string
+					Reasoning map[string]string
+				}
+				if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.Model != tc.want {
+					t.Fatalf("model %q, want %q", body.Model, tc.want)
+				}
+				if tc.want == "gpt-6-luna" {
+					if body.Reasoning["effort"] != "none" {
+						t.Fatal("missing Luna effort")
+					}
+				} else if body.Reasoning != nil {
+					t.Fatal("unexpected reasoning setting")
+				}
+				return testutil.Response(200, `data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"訳文"}]}]}}`)
+			})}
+			r := New(func(context.Context) (string, error) { return "secret", nil }, client, tc.override)
+			if _, err := r.Translate(t.Context(), "Hello"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
