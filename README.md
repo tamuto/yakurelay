@@ -135,6 +135,30 @@ go build -o yakurelay ./cmd/yakurelay
 
 テストは一時ディレクトリ、ループバック、模擬 HTTP 応答を使い、実アカウントや外部 API を必要としません。
 
+### 配布ファイルの作成と手動リリース
+
+Linux または macOS で Bash、Go、tar、zip、sha256sum（または shasum）を用意します。リポジトリのルートで次のように実行します。
+
+```sh
+./scripts/release.sh v0.1.0
+```
+
+スクリプトは現在の作業ツリーで `go test ./...` と `go vet ./...` を実行し、CGO を無効にしてビルドします。バージョンは出力先とファイル名に使います。タグの作成、プッシュ、アップロードは行いません。未コミットの変更もビルドに含まれるため、公開時は配布したいコミットに作業ツリーを合わせてください。
+
+出力先は `dist/v0.1.0/` です。以下の 7 ファイルを作成し、SHA-256 を検証します。同じバージョンで再実行すると同名ファイルを置き換えます。
+
+| 対象 | ファイル |
+|---|---|
+| Linux | `yakurelay_0.1.0_linux_amd64.tar.gz`、`yakurelay_0.1.0_linux_arm64.tar.gz` |
+| macOS | `yakurelay_0.1.0_darwin_amd64.tar.gz`、`yakurelay_0.1.0_darwin_arm64.tar.gz` |
+| Windows | `yakurelay_0.1.0_windows_amd64.zip`、`yakurelay_0.1.0_windows_arm64.zip` |
+| チェックサム | `checksums.txt` |
+
+1. [GitHub のリリース作成画面](https://github.com/tamuto/YakuRelay/releases/new) を開きます。
+2. ビルドと同じバージョンのタグを選択します。新規タグを作る場合はビルドしたコミットを対象にします。
+3. タイトルと変更内容を入力し、該当バージョンのディレクトリから上記 7 ファイルを添付します。
+4. タグ、対象コミット、添付ファイルを確認して **Publish release** を押します。
+
 ### 初版の実装と検証記録
 
 | コマンド | 役割 |
