@@ -1,4 +1,4 @@
-package main
+package auth
 
 import (
 	"context"
@@ -53,7 +53,7 @@ func browser(target string) error {
 	return nil
 }
 
-func (a account) login(ctx context.Context, open func(string) error) error {
+func (a Account) login(ctx context.Context, open func(string) error) error {
 	var before credentials
 	err := a.update(ctx, func(c *credentials) error {
 		if c.Host == "" {
@@ -128,7 +128,7 @@ func (a account) login(ctx context.Context, open func(string) error) error {
 			return err
 		}
 		if !c.allowed() {
-			return needLogin
+			return ErrLogin
 		}
 		return a.update(ctx, func(saved *credentials) error {
 			if *saved != before {
@@ -139,3 +139,5 @@ func (a account) login(ctx context.Context, open func(string) error) error {
 		})
 	}
 }
+
+func (a Account) Login(ctx context.Context) error { return a.login(ctx, browser) }

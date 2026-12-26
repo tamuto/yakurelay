@@ -1,4 +1,4 @@
-package main
+package translate
 
 import (
 	"bufio"
@@ -10,25 +10,35 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/tamuto/YakuRelay/internal/auth"
 )
 
 //go:embed prompt.txt
 var prompt string
 
-var limited = errors.New("利用制限に達しました。ChatGPT の設定で使用状況を確認してください")
-var unavailable = errors.New("利用できるモデルがありません")
+const api = "https://api.openai.com/v1"
 
-type relay struct {
+var failed = errors.New("通信または応答のエラー")
+var ErrLimited = errors.New("利用制限に達しました。ChatGPT の設定で使用状況を確認してください")
+var ErrUnavailable = errors.New("利用できるモデルがありません")
+
+type Client struct {
 	token func(context.Context) (string, error)
 	http  *http.Client
-	model string
+	Model string
 }
-type model struct {
+
+func New(token func(context.Context) (string, error), client *http.Client, model string) Client {
+	return Client{token, client, model}
+}
+
+type Model struct {
 	Slug, Visibility string
 	Name             string `json:"display_name"`
 }
 
-func (r relay) request(ctx context.Context, token, path string, body io.Reader) (io.ReadCloser, error) {
+func (r Client) request(ctx context.Context, token, path string, body io.Reader) (io.ReadCloser, error) {
 	method := "GET"
 	if body != nil {
 		method = "POST"
@@ -52,48 +62,48 @@ func (r relay) request(ctx context.Context, token, path string, body io.Reader) 
 	res.Body.Close()
 	switch res.StatusCode {
 	case 401, 403:
-		return nil, needLogin
+		return nil, auth.ErrLogin
 	case 429:
-		return nil, limited
+		return nil, ErrLimited
 	}
 	return nil, failed
 }
 
-func (r relay) models(ctx context.Context, token string) ([]model, error) {
+func (r Client) Models(ctx context.Context, token string) ([]Model, error) {
 	body, err := r.request(ctx, token, "/models", nil)
 	if err != nil {
 		return nil, err
 	}
 	defer body.Close()
-	var result struct{ Models []model }
+	var result struct{ Models []Model }
 	if json.NewDecoder(body).Decode(&result) != nil {
 		return nil, failed
 	}
-	var list []model
+	var list []Model
 	for _, m := range result.Models {
 		if m.Visibility == "list" && m.Slug != "" {
 			list = append(list, m)
 		}
 	}
 	if len(list) == 0 {
-		return nil, unavailable
+		return nil, ErrUnavailable
 	}
 	return list, nil
 }
 
-func (r relay) translate(ctx context.Context, input string) (string, error) {
+func (r Client) Translate(ctx context.Context, input string) (string, error) {
 	token, err := r.token(ctx)
 	if err != nil {
 		return "", err
 	}
-	if r.model == "" {
-		list, err := r.models(ctx, token)
+	if r.Model == "" {
+		list, err := r.Models(ctx, token)
 		if err != nil {
 			return "", err
 		}
-		r.model = list[0].Slug
+		r.Model = list[0].Slug
 	}
-	data, err := json.Marshal(map[string]any{"model": r.model, "store": false, "stream": true, "instructions": prompt, "input": []map[string]string{{"role": "user", "content": input}}})
+	data, err := json.Marshal(map[string]any{"model": r.Model, "store": false, "stream": true, "instructions": prompt, "input": []map[string]string{{"role": "user", "content": input}}})
 	if err != nil {
 		return "", failed
 	}

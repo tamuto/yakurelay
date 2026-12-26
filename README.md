@@ -9,13 +9,13 @@ Claude Code の対話モードで、日本語で質問し、英語の最終回�
 Go 1.26 以上でリポジトリのルートからビルドします。初回は Go modules の取得が必要です。
 
 ```sh
-go build -o yakurelay .
+go build -o yakurelay ./cmd/yakurelay
 mkdir -p "$HOME/.local/bin"
 install -m 755 yakurelay "$HOME/.local/bin/yakurelay"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Windows では `go build -o yakurelay.exe .` を実行し、PATH の通ったディレクトリに配置します。実行時は OS 用のバイナリ 1 本で動きます。翻訳指示は [prompt.txt](prompt.txt) を編集して再ビルドすると変更できます。Codex CLI、API キー、llmcs は不要です。
+Windows では `go build -o yakurelay.exe ./cmd/yakurelay` を実行し、PATH の通ったディレクトリに配置します。実行時は OS 用のバイナリ 1 本で動きます。翻訳指示は [prompt.txt](internal/translate/prompt.txt) を編集して再ビルドすると変更できます。Codex CLI、API キー、llmcs は不要です。
 
 ## ログインとモデルの選択
 
@@ -108,11 +108,15 @@ tail ~/.config/yakurelay/metrics.tsv
 
 ## 開発
 
+- `cmd/yakurelay/` に CLI のエントリーポイントとコマンドのテストがあります。
+- `internal/auth/` は認証とトークン管理、`internal/translate/` は翻訳とモデル選択、`internal/hook/` は Stop Hook の入出力と計測を担当します。
+- 各パッケージにテストを置き、模擬 HTTP 通信の共通処理を `internal/testutil/` にまとめています。
+
 ```sh
 go test ./...
 go vet ./...
 go test -race ./...
-go build -o yakurelay .
+go build -o yakurelay ./cmd/yakurelay
 ```
 
 テストは一時ディレクトリ、ループバック、模擬 HTTP 応答を使い、実アカウントや外部 API を必要としません。認証と推論の設計は [tamuto/llmcs](https://github.com/tamuto/llmcs) の chatgpt-plan と chatgpt-plan-ts（MIT、Copyright (c) 2026 tamuto）を参考に Go で実装しました。

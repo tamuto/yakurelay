@@ -1,4 +1,4 @@
-package main
+package auth
 
 import (
 	"context"
@@ -25,7 +25,7 @@ const (
 	dynamic = "dynamic_agent_client"
 )
 
-var needLogin = errors.New("yakurelay login が必要です")
+var ErrLogin = errors.New("yakurelay login が必要です")
 var failed = errors.New("通信または応答のエラー")
 
 type credentials struct {
@@ -40,13 +40,15 @@ func (c credentials) allowed() bool {
 
 func (c *credentials) clear() { *c = credentials{Host: c.Host, Client: c.Client, Subject: c.Subject} }
 
-type account struct {
+type Account struct {
 	dir  string
 	http *http.Client
 }
 
+func New(dir string, client *http.Client) Account { return Account{dir, client} }
+
 // A separate lock survives atomic replacement of auth.json.
-func (a account) update(ctx context.Context, fn func(*credentials) error) error {
+func (a Account) update(ctx context.Context, fn func(*credentials) error) error {
 	if !filepath.IsAbs(a.dir) {
 		return failed
 	}
@@ -103,7 +105,7 @@ func (a account) update(ctx context.Context, fn func(*credentials) error) error 
 	return os.Rename(f.Name(), path)
 }
 
-func (a account) form(ctx context.Context, path string, v url.Values) (*http.Response, error) {
+func (a Account) form(ctx context.Context, path string, v url.Values) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", issuer+"/api/accounts/oauth/"+path, strings.NewReader(v.Encode()))
 	if err != nil {
 		return nil, failed
@@ -113,7 +115,7 @@ func (a account) form(ctx context.Context, path string, v url.Values) (*http.Res
 	return a.http.Do(req)
 }
 
-func (a account) grant(ctx context.Context, c *credentials, v url.Values, nonce string) error {
+func (a Account) grant(ctx context.Context, c *credentials, v url.Values, nonce string) error {
 	v.Set("client_id", c.Client)
 	v.Set("resource", api)
 	res, err := a.form(ctx, "token", v)
@@ -134,7 +136,7 @@ func (a account) grant(ctx context.Context, c *credentials, v url.Values, nonce 
 	}
 	if res.StatusCode != 200 {
 		if t.Error == "invalid_grant" || t.Error == "invalid_client" {
-			return needLogin
+			return ErrLogin
 		}
 		return failed
 	}
@@ -147,7 +149,7 @@ func (a account) grant(ctx context.Context, c *credentials, v url.Values, nonce 
 		verifier := oidc.NewVerifier(issuer, keys, &oidc.Config{ClientID: c.Client, SupportedSigningAlgs: []string{"RS256"}})
 		id, err := verifier.Verify(ctx, t.ID)
 		if err != nil || id.Subject == "" || nonce != "" && id.Nonce != nonce || c.Subject != "" && c.Subject != id.Subject {
-			return needLogin
+			return ErrLogin
 		}
 		c.Subject = id.Subject
 		c.ID = t.ID
@@ -163,18 +165,18 @@ func (a account) grant(ctx context.Context, c *credentials, v url.Values, nonce 
 	return nil
 }
 
-func (a account) token(ctx context.Context) (string, error) {
+func (a Account) Token(ctx context.Context) (string, error) {
 	var access string
 	err := a.update(ctx, func(c *credentials) error {
 		if !c.allowed() {
-			return needLogin
+			return ErrLogin
 		}
 		if time.Until(c.Expires) < time.Minute {
 			if c.Refresh == "" {
-				return needLogin
+				return ErrLogin
 			}
 			err := a.grant(ctx, c, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {c.Refresh}}, "")
-			if err == needLogin {
+			if err == ErrLogin {
 				c.clear()
 				return nil
 			}
@@ -191,12 +193,12 @@ func (a account) token(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if access == "" {
-		return "", needLogin
+		return "", ErrLogin
 	}
 	return access, nil
 }
 
-func (a account) logout(ctx context.Context) error {
+func (a Account) Logout(ctx context.Context) error {
 	var revokeErr error
 	err := a.update(ctx, func(c *credentials) error {
 		if c.Refresh != "" {

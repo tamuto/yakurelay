@@ -1,4 +1,4 @@
-package main
+package auth
 
 import (
 	"context"
@@ -16,13 +16,15 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+
+	"github.com/tamuto/YakuRelay/internal/testutil"
 )
 
-func newAccount(t *testing.T) account {
-	return account{filepath.Join(t.TempDir(), "private"), &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) { return nil, failed })}}
+func newAccount(t *testing.T) Account {
+	return Account{filepath.Join(t.TempDir(), "private"), &http.Client{Transport: testutil.Transport(func(*http.Request) (*http.Response, error) { return nil, failed })}}
 }
 
-func seed(t *testing.T, a account, expires time.Time) {
+func seed(t *testing.T, a Account, expires time.Time) {
 	err := a.update(t.Context(), func(c *credentials) error {
 		*c = credentials{Host: "host", Client: "client", Subject: "subject", Scope: plan, Refresh: "secret", Access: "access", Expires: expires}
 		return nil
@@ -36,17 +38,17 @@ func TestRefresh(t *testing.T) {
 	a := newAccount(t)
 	seed(t, a, time.Now())
 	var calls atomic.Int32
-	a.http.Transport = transport(func(req *http.Request) (*http.Response, error) {
+	a.http.Transport = testutil.Transport(func(req *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		if req.FormValue("refresh_token") != "secret" || req.FormValue("client_id") != "client" || req.FormValue("resource") != api || req.Form.Has("scope") {
 			t.Error("refresh form")
 		}
 		time.Sleep(10 * time.Millisecond)
-		return response(200, `{"access_token":"new","refresh_token":"rotated","expires_in":3600}`)
+		return testutil.Response(200, `{"access_token":"new","refresh_token":"rotated","expires_in":3600}`)
 	})
 	done := make(chan bool)
 	for range 10 {
-		go func() { v, err := a.token(t.Context()); done <- v == "new" && err == nil }()
+		go func() { v, err := a.Token(t.Context()); done <- v == "new" && err == nil }()
 	}
 	for range 10 {
 		if !<-done {
@@ -60,16 +62,16 @@ func TestRefresh(t *testing.T) {
 	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatal("mode")
 	}
-	a.http.Transport = transport(func(req *http.Request) (*http.Response, error) {
+	a.http.Transport = testutil.Transport(func(req *http.Request) (*http.Response, error) {
 		if req.FormValue("token") != "rotated" {
 			t.Fatal("rotation")
 		}
-		return response(500, "secret")
+		return testutil.Response(500, "secret")
 	})
-	if a.logout(t.Context()) == nil {
+	if a.Logout(t.Context()) == nil {
 		t.Fatal("revocation failure")
 	}
-	if _, err := a.token(t.Context()); err != needLogin {
+	if _, err := a.Token(t.Context()); err != ErrLogin {
 		t.Fatal("local logout")
 	}
 }
@@ -79,12 +81,12 @@ func TestLogin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	exchanged := false
-	a.http.Transport = transport(func(req *http.Request) (*http.Response, error) {
+	a.http.Transport = testutil.Transport(func(req *http.Request) (*http.Response, error) {
 		exchanged = true
 		if req.FormValue("client_id") != "issued" || req.FormValue("code_verifier") == "" || req.FormValue("code") != "secret" {
 			t.Fatal("exchange")
 		}
-		return response(200, `{"id_token":"invalid","access_token":"secret","expires_in":3600,"scope":"chatgpt.tokens.use.direct"}`)
+		return testutil.Response(200, `{"id_token":"invalid","access_token":"secret","expires_in":3600,"scope":"chatgpt.tokens.use.direct"}`)
 	})
 	err := a.login(ctx, func(target string) error {
 		client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -110,7 +112,7 @@ func TestLogin(t *testing.T) {
 		}
 		return nil
 	})
-	if err != needLogin || !exchanged {
+	if err != ErrLogin || !exchanged {
 		t.Fatal("invalid ID token")
 	}
 }
@@ -118,16 +120,16 @@ func TestLogin(t *testing.T) {
 func TestProcessRefresh(t *testing.T) {
 	const key = "YAKURELAY_TEST_CHILD_DIR"
 	if dir := os.Getenv(key); dir != "" {
-		a := account{dir, &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+		a := Account{dir, &http.Client{Transport: testutil.Transport(func(req *http.Request) (*http.Response, error) {
 			f, err := os.OpenFile(filepath.Join(dir, "refreshed"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if err != nil {
 				return nil, err
 			}
 			f.Close()
 			time.Sleep(100 * time.Millisecond)
-			return response(200, `{"access_token":"new","refresh_token":"rotated","expires_in":3600}`)
+			return testutil.Response(200, `{"access_token":"new","refresh_token":"rotated","expires_in":3600}`)
 		})}}
-		if token, err := a.token(t.Context()); err != nil || token != "new" {
+		if token, err := a.Token(t.Context()); err != nil || token != "new" {
 			t.Fatal("child refresh")
 		}
 		return
@@ -170,11 +172,11 @@ func TestVerifyIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newAccount(t)
-	a.http.Transport = transport(func(req *http.Request) (*http.Response, error) {
+	a.http.Transport = testutil.Transport(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == "/.well-known/jwks.json" {
-			return response(200, string(jwks))
+			return testutil.Response(200, string(jwks))
 		}
-		return response(200, `{"id_token":"`+id+`","access_token":"secret","refresh_token":"refresh","expires_in":3600,"scope":"chatgpt.tokens.use.direct"}`)
+		return testutil.Response(200, `{"id_token":"`+id+`","access_token":"secret","refresh_token":"refresh","expires_in":3600,"scope":"chatgpt.tokens.use.direct"}`)
 	})
 	c := credentials{Client: "issued"}
 	if err := a.grant(t.Context(), &c, url.Values{}, "wrong"); err == nil {
